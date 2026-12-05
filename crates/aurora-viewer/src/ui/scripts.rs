@@ -571,7 +571,9 @@ impl Editors {
     /// Opens the editor of a script item, or raises it. `flags` are the
     /// item's: its language sets the target of a new editor only, so a
     /// reopened one keeps what was chosen and saved
-    /// (`aurora_net::scripts::opening_target`).
+    /// (`aurora_net::scripts::opening_target`). The tests' way in: the
+    /// viewer opens items through [`Self::open_item`], with their runtime.
+    #[cfg(test)]
     pub fn open(&mut self, target: ScriptTarget, name: String, can_read: bool, can_edit: bool, flags: u32) -> Option<Uuid> {
         self.open_item(target, name, can_read, can_edit, flags, None)
     }
