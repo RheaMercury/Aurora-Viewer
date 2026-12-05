@@ -78,6 +78,10 @@ pub struct InvItem {
     pub group_mask: u32,
     pub everyone_mask: u32,
     pub next_owner_mask: u32,
+    /// A script's `script.runtime`. None when the record carried no script
+    /// metadata, and for anything but a script (LLInventoryObject::setType
+    /// clears it). See [`crate::scripts::opening_target`].
+    pub script_runtime: Option<crate::scripts::ScriptRuntime>,
 }
 
 #[derive(Debug, Clone)]
@@ -155,6 +159,18 @@ fn int_or_name(v: &Llsd, f: fn(&str) -> i32) -> i32 {
 /// LLInventoryItem::fromLLSD (indra/llinventory/llinventory.cpp,
 /// originally LGPL 2.1). Reading the map alone left folders whose record
 /// had the flat field without their picture in the gallery (#4465).
+/// A script record's runtime: AIS puts a `script` map on the record, a
+/// server record outside AIS wraps it in `metadata`. A `script` map with no
+/// runtime means none (a script never compiled). Port of the script part of
+/// LLInventoryItem::fromLLSD (indra/llinventory/llinventory.cpp, originally
+/// LGPL 2.1).
+pub(crate) fn script_runtime_of(v: &Llsd, metadata: &Llsd) -> Option<crate::scripts::ScriptRuntime> {
+    let script = if v.has("script") { &v["script"] } else { &metadata["script"] };
+    script
+        .is_map()
+        .then(|| crate::scripts::ScriptRuntime::from_name(script["runtime"].as_str()))
+}
+
 fn thumbnail_of(v: &Llsd) -> Option<Uuid> {
     if v.has("thumbnail") {
         Some(v["thumbnail"]["asset_id"].as_uuid())
@@ -237,6 +253,7 @@ pub fn item_from_llsd(v: &Llsd) -> Option<InvItem> {
         })
         .unwrap_or_default();
     let favorite = if v.has("favorite") { &v["favorite"] } else { &metadata["favorite"] };
+    let script_runtime = (asset_type == 10).then(|| script_runtime_of(v, metadata)).flatten();
     Some(InvItem {
         id,
         parent: v["parent_id"].as_uuid(),
@@ -267,6 +284,7 @@ pub fn item_from_llsd(v: &Llsd) -> Option<InvItem> {
         group_mask: v["permissions"]["group_mask"].as_u32(),
         everyone_mask: v["permissions"]["everyone_mask"].as_u32(),
         next_owner_mask: v["permissions"]["next_owner_mask"].as_u32(),
+        script_runtime,
     })
 }
 
@@ -381,6 +399,31 @@ pub fn parse_fetch_response(v: &Llsd) -> Vec<FolderContents> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_script_record_keeps_the_runtime_of_its_script_map_or_its_metadata() {
+        use crate::scripts::ScriptRuntime as R;
+        let id = Uuid::from_u128(1);
+        let script = |extra: (&str, Llsd)| {
+            let mut doc = llsd_map! { "item_id" => id, "type" => "lsltext", "inv_type" => "script" };
+            doc.insert(extra.0, extra.1);
+            item_from_llsd(&doc).expect("script").script_runtime
+        };
+        // AIS
+        assert_eq!(script(("script", llsd_map! { "runtime" => "luau" })), Some(R::Luau));
+        assert_eq!(script(("script", llsd_map! { "runtime" => "mono" })), Some(R::Mono));
+        // a script map without a runtime: never compiled
+        assert_eq!(script(("script", llsd_map! {})), Some(R::NotCompiled));
+        // a server record outside AIS
+        let wrapped = llsd_map! { "script" => llsd_map! { "runtime" => "lsl2" } };
+        assert_eq!(script(("metadata", wrapped)), Some(R::Lsl2));
+        // nothing said: unknown, not "never compiled"
+        assert_eq!(script(("desc", "".into())), None);
+        assert_eq!(script(("metadata", llsd_map! { "favorite" => llsd_map! {} })), None);
+        // LLInventoryObject::setType: only a script keeps a runtime
+        let notecard = llsd_map! { "item_id" => id, "type" => 7, "script" => llsd_map! { "runtime" => "mono" } };
+        assert_eq!(item_from_llsd(&notecard).expect("notecard").script_runtime, None);
+    }
 
     #[test]
     fn omitted_inventory_types_follow_asset_defaults_and_explicit_attachment_types_stay() {

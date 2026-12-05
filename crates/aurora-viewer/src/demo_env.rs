@@ -300,6 +300,7 @@ pub fn folder_contents(folder_id: Uuid, owner: Uuid) -> Option<FolderContents> {
         .iter()
         .filter(|(f, ..)| *f == n)
         .map(|(_, name, kind, a)| InvItem {
+            script_runtime: None,
             id: u(a + 0x1000),
             parent: folder_id,
             name: (*name).into(),

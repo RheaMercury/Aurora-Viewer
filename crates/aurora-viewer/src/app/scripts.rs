@@ -102,6 +102,8 @@ struct ScriptInfo {
     can_edit: bool,
     /// The item's flags: its low byte is the script language.
     flags: u32,
+    /// The `script.runtime` of the item's metadata, when it had some.
+    runtime: Option<aurora_net::scripts::ScriptRuntime>,
 }
 
 /// Read and edit rights: copy and modify, or copy alone for the library
@@ -330,6 +332,21 @@ impl App {
                     it.flags = (it.flags & !0xff) | 1;
                     self.demo_script_sources.insert(target, LUA_DEMO_SOURCE.into());
                 }
+                // an LSL item whose metadata says how it last compiled:
+                // never (`lua-uncompiled`, its Lua source sets the target)
+                // or on the Luau VM (`lsl-luau`)
+                if matches!(mode.as_str(), "lua-uncompiled" | "lsl-luau")
+                    && let Some(it) = self.world.inventory.items.get_mut(&item)
+                {
+                    use aurora_net::scripts::ScriptRuntime;
+                    it.flags &= !0xff;
+                    if mode == "lua-uncompiled" {
+                        it.script_runtime = Some(ScriptRuntime::NotCompiled);
+                        self.demo_script_sources.insert(target, LUA_DEMO_SOURCE.into());
+                    } else {
+                        it.script_runtime = Some(ScriptRuntime::Luau);
+                    }
+                }
                 if syntax_demo {
                     self.demo_script_sources.insert(
                         target,
@@ -553,6 +570,7 @@ impl App {
                 can_read,
                 can_edit,
                 flags: it.flags,
+                runtime: it.script_runtime,
             })
         } else {
             let idx = self.world.objects.index_of_uuid(&target.object)?;
@@ -577,6 +595,7 @@ impl App {
                 can_read: can_read && modify,
                 can_edit: can_edit && modify,
                 flags: it.flags,
+                runtime: it.script_runtime,
             })
         }
     }
@@ -611,7 +630,7 @@ impl App {
         let Some(info) = self.script_info(target) else { return };
         let request = self
             .script_editors
-            .open(target, info.name, info.can_read, info.can_edit, info.flags);
+            .open_item(target, info.name, info.can_read, info.can_edit, info.flags, info.runtime);
         if let Some(editor) = self.script_editors.documents.iter_mut().find(|e| e.target == target) {
             editor.inventory_owner = owner;
         }

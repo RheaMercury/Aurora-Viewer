@@ -151,7 +151,9 @@ pub const SHOWN_RETRY: std::time::Duration = std::time::Duration::from_secs(10);
 
 // v3 could store a no-copy original as removed even when the offer never
 // reached a simulator. The folder version alone cannot distinguish that cache.
-const CACHE_VERSION: i32 = 4;
+// v4 kept no script runtime: its folders would never be read again to learn
+// them, so their scripts would open without it (`InvItem::script_runtime`).
+const CACHE_VERSION: i32 = 5;
 
 fn first_id(v: &Llsd, key: &str) -> Uuid {
     v.at(0)[key].as_uuid()
@@ -1122,7 +1124,7 @@ fn write_cache<S: aurora_llsd::binary::Sink>(w: &mut aurora_llsd::binary::Writer
     w.key("items");
     w.begin_array(items.len());
     for it in items {
-        w.begin_map(23);
+        w.begin_map(24);
         w.key("id");
         w.uuid(&it.id);
         w.key("parent");
@@ -1169,6 +1171,11 @@ fn write_cache<S: aurora_llsd::binary::Sink>(w: &mut aurora_llsd::binary::Writer
         w.integer(it.everyone_mask as i32);
         w.key("next_owner_mask");
         w.integer(it.next_owner_mask as i32);
+        w.key("script_runtime");
+        match it.script_runtime {
+            Some(runtime) => w.string(runtime.name()),
+            None => w.undef(),
+        }
         w.end_map();
     }
     w.end_array();
@@ -1225,6 +1232,8 @@ fn read_cache_with_timeout(path: &std::path::Path, timeout: std::time::Duration)
             group_owned: v["group_owned"].as_bool(),
             sale_type: v["sale_type"].as_u32() as u8,
             sale_price: v["sale_price"].as_i32(),
+            script_runtime: matches!(v["script_runtime"], Llsd::String(_))
+                .then(|| aurora_net::scripts::ScriptRuntime::from_name(v["script_runtime"].as_str())),
         };
         if it.id.is_nil() || !seen.insert(it.id) {
             continue;
@@ -1713,6 +1722,7 @@ mod tests {
                     "creator" => it.creator, "created_at" => it.created_at as i32, "owner" => it.owner,
                     "group_mask" => it.group_mask as i32, "everyone_mask" => it.everyone_mask as i32,
                     "next_owner_mask" => it.next_owner_mask as i32,
+                    "script_runtime" => it.script_runtime.map_or(Llsd::Undef, |r| Llsd::String(r.name().to_owned())),
                 });
             }
         }
@@ -1761,6 +1771,7 @@ mod tests {
         item.sale_type = 3;
         item.sale_price = 250;
         item.created_at = 1_700_000_000;
+        item.script_runtime = Some(aurora_net::scripts::ScriptRuntime::Luau);
         let bytes = inv.cache_bytes().expect("fetched folders to save");
         let (read, used) = aurora_llsd::from_binary_local(&bytes).expect("the encoding parses");
         assert_eq!(used, bytes.len());

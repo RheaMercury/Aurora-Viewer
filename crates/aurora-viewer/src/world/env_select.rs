@@ -356,6 +356,7 @@ mod tests {
 
     fn item(name: &str, flags: u32, asset: u128, parent: Uuid) -> InvItem {
         InvItem {
+            script_runtime: None,
             id: Uuid::new_v4(),
             parent,
             name: name.into(),

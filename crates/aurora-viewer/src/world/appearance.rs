@@ -1776,6 +1776,7 @@ pub fn seed_demo(inv: &mut Inventory, agent: Uuid) {
     {
         let id = Uuid::from_u128(710 + i as u128);
         items.push(InvItem {
+            script_runtime: None,
             id,
             parent: inv.root,
             name: name.into(),
@@ -2171,6 +2172,7 @@ pub(super) fn demo_replace(inv: &mut Inventory, agent: Uuid, id: Uuid, links: &[
     let items: Vec<_> = links
         .iter()
         .map(|l| InvItem {
+            script_runtime: None,
             id: Uuid::new_v4(),
             parent: id,
             name: l.name.clone(),

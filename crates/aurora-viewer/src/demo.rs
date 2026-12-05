@@ -3544,6 +3544,7 @@ fn demo_folder(f: Uuid, owner: Uuid) -> aurora_net::inventory::FolderContents {
     }
     let items: Vec<InvItem> = (0..5u128)
         .map(|i| InvItem {
+            script_runtime: None,
             id: Uuid::from_u128(f.as_u128() ^ (0xABC0 + i)),
             parent: f,
             name: aurora_i18n::tr!("demo-demo-object", value0 = format!("{}", i + 1)),

@@ -3,6 +3,9 @@
 //   newview/llscripteditor.cpp, newview/llscripteditor.h
 //     Copyright (C) 2012, Linden Research, Inc.
 //     originally LGPL 2.1 only
+//   newview/llpreviewscript.cpp
+//     Copyright (C) 2010, Linden Research, Inc.
+//     originally LGPL 2.1 only
 // Firestorm's changes to these sources: Copyright (C) The Phoenix Firestorm
 // Project, Inc. Translated to Rust and modified by the Aurora Viewer
 // contributors from October 2026 on (dates in the Git history). LGPL 2.1 code
@@ -16,7 +19,9 @@
 
 use super::widgets::{Floater, flat_button};
 use crate::theme::Palette;
-use aurora_net::scripts::{CompileTarget, MAX_SOURCE, ScriptOptions, ScriptSaved, ScriptTarget};
+use aurora_net::scripts::{
+    CompileTarget, MAX_SOURCE, OpeningTarget, ScriptOptions, ScriptRuntime, ScriptSaved, ScriptTarget, opening_target, target_from_source,
+};
 use egui::Vec2;
 use uuid::Uuid;
 
@@ -102,6 +107,9 @@ pub struct Editor {
     pub can_reset: bool,
     pub compile: CompileTarget,
     baseline_compile: CompileTarget,
+    /// The item named no target (a script never compiled): the source sets
+    /// it once it loads, unless a ScriptRunningReply named it first.
+    target_from_source: bool,
     experience: experiences::State,
     lua_scripts: bool,
     running: Option<bool>,
@@ -562,8 +570,24 @@ impl Editors {
 
     /// Opens the editor of a script item, or raises it. `flags` are the
     /// item's: its language sets the target of a new editor only, so a
-    /// reopened one keeps what was chosen and saved (`CompileTarget::for_item`).
+    /// reopened one keeps what was chosen and saved
+    /// (`aurora_net::scripts::opening_target`).
     pub fn open(&mut self, target: ScriptTarget, name: String, can_read: bool, can_edit: bool, flags: u32) -> Option<Uuid> {
+        self.open_item(target, name, can_read, can_edit, flags, None)
+    }
+
+    /// [`Self::open`] with the `script.runtime` of the item's metadata,
+    /// which sets the target of a new editor with its flags
+    /// (`aurora_net::scripts::opening_target`).
+    pub fn open_item(
+        &mut self,
+        target: ScriptTarget,
+        name: String,
+        can_read: bool,
+        can_edit: bool,
+        flags: u32,
+        runtime: Option<ScriptRuntime>,
+    ) -> Option<Uuid> {
         for editor in &mut self.documents {
             editor.tools.focus_start = false;
         }
@@ -573,6 +597,10 @@ impl Editors {
             return None;
         }
         let request = can_read.then(Uuid::new_v4);
+        let (compile, target_from_source) = match opening_target(flags, runtime) {
+            OpeningTarget::Known(compile) => (compile, false),
+            OpeningTarget::FromSource => (CompileTarget::Mono, true),
+        };
         self.documents.push(Editor {
             target,
             inventory_owner: None,
@@ -588,8 +616,9 @@ impl Editors {
             can_read,
             can_edit,
             can_reset: !target.object.is_nil(),
-            compile: CompileTarget::for_item(flags),
-            baseline_compile: CompileTarget::for_item(flags),
+            compile,
+            baseline_compile: compile,
+            target_from_source,
             experience: experiences::State::default(),
             lua_scripts: false,
             running: None,
@@ -634,6 +663,11 @@ impl Editors {
                 e.tools.has_processed = source != e.tools.processed_source;
                 e.tools.diagnostics_processed = false;
                 e.baseline.clone_from(&source);
+                if std::mem::take(&mut e.target_from_source) {
+                    // LLPreviewLSL::onLoadComplete: no runtime, the source says
+                    e.compile = target_from_source(&source);
+                    e.baseline_compile = e.compile;
+                }
                 e.source = source;
                 e.loaded = true;
                 e.compile_failed = false;
@@ -732,6 +766,7 @@ impl Editors {
             {
                 e.compile = compile;
                 e.baseline_compile = compile;
+                e.target_from_source = false;
             }
             e.running = Some(running);
         }
@@ -2259,6 +2294,50 @@ print(\"bye\")"
         assert!(!e.closed);
         assert_eq!(e.errors, ["(1, 1) Syntax error"]);
         assert!(e.can_save());
+    }
+
+    #[test]
+    fn a_script_never_compiled_takes_its_target_from_its_source() {
+        let mut editors = Editors::default();
+        let lua = target(1);
+        let lsl = target(2);
+        let unknown = target(3);
+        let never = Some(ScriptRuntime::NotCompiled);
+        let open = |editors: &mut Editors, t, runtime| editors.open_item(t, "S".into(), true, true, 0, runtime).expect("load");
+        let request = open(&mut editors, lua, never);
+        editors.loaded(request, lua, Ok("print(\"hi\")\n".into()));
+        let request = open(&mut editors, lsl, never);
+        editors.loaded(request, lsl, Ok(aurora_net::scripts::DEFAULT_SOURCE.into()));
+        // no script metadata: the source is not read, Mono as before
+        let request = open(&mut editors, unknown, None);
+        editors.loaded(request, unknown, Ok("print(\"hi\")\n".into()));
+        let compile: Vec<_> = editors.documents.iter().map(|e| (e.compile, e.dirty())).collect();
+        assert_eq!(
+            compile,
+            [
+                (CompileTarget::Luau, false),
+                (CompileTarget::Mono, false),
+                (CompileTarget::Mono, false)
+            ]
+        );
+        // a compiled LSL script on the Luau VM opens as such
+        editors.open_item(target(4), "S".into(), true, true, 0, Some(ScriptRuntime::Luau));
+        assert_eq!(editors.documents[3].compile, CompileTarget::LslLuau);
+    }
+
+    #[test]
+    fn a_running_reply_before_the_source_names_the_target() {
+        let mut editors = Editors::default();
+        let t = ScriptTarget {
+            object: Uuid::from_u128(9),
+            item: Uuid::from_u128(1),
+        };
+        let request = editors
+            .open_item(t, "S".into(), true, true, 0, Some(ScriptRuntime::NotCompiled))
+            .expect("load");
+        editors.running(t, true, Some(CompileTarget::Lsl2));
+        editors.loaded(request, t, Ok("print(\"hi\")\n".into()));
+        assert_eq!(editors.documents[0].compile, CompileTarget::Lsl2);
     }
 
     #[test]

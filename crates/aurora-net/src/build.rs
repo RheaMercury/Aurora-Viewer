@@ -538,6 +538,9 @@ pub struct TaskItem {
     pub creation_date: i32,
     /// A folder (the inventory's root "Contents" category) rather than an item.
     pub is_folder: bool,
+    /// A script's `script.runtime`, from the item's `metadata` line; None
+    /// when the file carried none (see `InvItem::script_runtime`).
+    pub script_runtime: Option<crate::scripts::ScriptRuntime>,
 }
 
 impl TaskItem {
@@ -569,6 +572,7 @@ impl TaskItem {
             group_owned: self.group_owned,
             sale_type: self.sale_type,
             sale_price: self.sale_price,
+            script_runtime: self.script_runtime,
         })
     }
 }

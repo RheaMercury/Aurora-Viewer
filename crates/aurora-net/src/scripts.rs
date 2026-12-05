@@ -77,6 +77,107 @@ pub fn is_slua_item(flags: u32) -> bool {
     flags & 0xff == 1
 }
 
+/// The `script.runtime` of a script item's metadata: the VM it last
+/// compiled for. One byte, not the string: it sits in every inventory item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScriptRuntime {
+    /// The script map is there with no runtime: never compiled.
+    NotCompiled,
+    Lsl2,
+    Mono,
+    Luau,
+    /// A runtime this viewer does not know yet.
+    Other,
+}
+
+impl ScriptRuntime {
+    pub fn from_name(name: &str) -> Self {
+        match name {
+            "" => ScriptRuntime::NotCompiled,
+            "lsl2" => ScriptRuntime::Lsl2,
+            "mono" => ScriptRuntime::Mono,
+            "luau" => ScriptRuntime::Luau,
+            _ => ScriptRuntime::Other,
+        }
+    }
+
+    /// The name read back by [`ScriptRuntime::from_name`] (the inventory
+    /// cache); `Other` keeps no name of its own.
+    pub fn name(self) -> &'static str {
+        match self {
+            ScriptRuntime::NotCompiled => "",
+            ScriptRuntime::Lsl2 => "lsl2",
+            ScriptRuntime::Mono => "mono",
+            ScriptRuntime::Luau => "luau",
+            ScriptRuntime::Other => "other",
+        }
+    }
+}
+
+/// How a script editor learns its compile target when it opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpeningTarget {
+    /// The item says it: its subtype, or the runtime of its metadata.
+    Known(CompileTarget),
+    /// Neither does: the source decides once it loads ([`is_lua_source`]).
+    FromSource,
+}
+
+/// The compile target of a script item from its subtype and the
+/// `script.runtime` of its metadata. Port of the language part of
+/// LLPreviewLSL::onLoadComplete and LLLiveLSLEditor::loadScriptText
+/// (indra/newview/llpreviewscript.cpp): a Lua item compiles for Luau; an
+/// LSL item on the `luau` runtime is LSL on the Luau VM; otherwise the
+/// runtime names the target.
+///
+/// `runtime` is None when the record carried no script metadata at all
+/// (a UDP update, a login skeleton, a grid that sends none, such as
+/// OpenSim). Two differences from Firestorm, both stricter:
+/// - only a record that carried script metadata with an empty runtime (a
+///   script never compiled) lets the source decide. Firestorm also
+///   reads the source of an item with no metadata, and its check takes an
+///   LSL script with a comment between `default` and `{` for Lua: on a
+///   grid that sends no runtime, that script would be saved for Luau;
+/// - a Lua item stays Luau whatever its runtime says, as the editor's
+///   ScriptRunningReply rule already does: Lua saved as LSL would break.
+pub fn opening_target(flags: u32, runtime: Option<ScriptRuntime>) -> OpeningTarget {
+    if is_slua_item(flags) {
+        return OpeningTarget::Known(CompileTarget::for_item(flags));
+    }
+    match runtime {
+        Some(ScriptRuntime::NotCompiled) => OpeningTarget::FromSource,
+        Some(ScriptRuntime::Luau) => OpeningTarget::Known(CompileTarget::LslLuau),
+        Some(ScriptRuntime::Lsl2) => OpeningTarget::Known(CompileTarget::Lsl2),
+        // no metadata, "mono", or a runtime this viewer does not know yet:
+        // Mono, the default of an LSL item (LLLiveLSLEditor::loadAsset)
+        None | Some(ScriptRuntime::Mono | ScriptRuntime::Other) => OpeningTarget::Known(CompileTarget::Mono),
+    }
+}
+
+/// The target a source sets when the item does not say
+/// ([`OpeningTarget::FromSource`]).
+pub fn target_from_source(source: &str) -> CompileTarget {
+    if is_lua_source(source) {
+        CompileTarget::Luau
+    } else {
+        CompileTarget::Mono
+    }
+}
+
+/// Whether a source reads as SLua: LSL always has a `default` state, so a
+/// source without `default` followed by `{` (spaces and line breaks
+/// between) is taken for Lua. Port of is_lua_script
+/// (indra/newview/llpreviewscript.cpp), whose regex `\s*default\s*\{` is
+/// searched anywhere in the text; a comment between `default` and `{`
+/// hides the state from it, as there.
+pub fn is_lua_source(source: &str) -> bool {
+    !source.match_indices("default").any(|(at, word)| {
+        source[at + word.len()..]
+            .trim_start_matches(|c: char| c.is_ascii_whitespace() || c == '\u{0b}')
+            .starts_with('{')
+    })
+}
+
 pub const MAX_SOURCE: usize = 1024 * 1024;
 pub const DEFAULT_SOURCE: &str = "default\n{\n    state_entry()\n    {\n        llSay(0, \"Hello, Avatar!\");\n    }\n\n    touch_start(integer total_number)\n    {\n        llSay(0, \"Touched.\");\n    }\n}\n";
 
@@ -340,5 +441,54 @@ mod tests {
         };
         assert_eq!(upload_body(target, Luau, true, None)["target"].as_str(), "luau");
         assert_eq!(upload_body(target, LslLuau, true, None)["target"].as_str(), "lsl-luau");
+    }
+
+    #[test]
+    fn the_runtime_of_the_metadata_sets_the_target_of_an_lsl_item() {
+        use CompileTarget::*;
+        use ScriptRuntime as R;
+        let known = OpeningTarget::Known;
+        // no script metadata at all (UDP, OpenSim): Mono, the source is not read
+        assert_eq!(opening_target(0, None), known(Mono));
+        assert_eq!(opening_target(0, Some(R::Mono)), known(Mono));
+        assert_eq!(opening_target(0, Some(R::Lsl2)), known(Lsl2));
+        // LSL on the Luau VM (llpreviewscript.cpp: "lsl-luau")
+        assert_eq!(opening_target(0, Some(R::Luau)), known(LslLuau));
+        assert_eq!(opening_target(0, Some(R::Other)), known(Mono));
+        // a script never compiled: the source decides
+        assert_eq!(opening_target(0, Some(R::NotCompiled)), OpeningTarget::FromSource);
+        // a Lua item stays Lua whatever its runtime says (stricter)
+        for runtime in [
+            None,
+            Some(R::NotCompiled),
+            Some(R::Lsl2),
+            Some(R::Mono),
+            Some(R::Luau),
+            Some(R::Other),
+        ] {
+            assert_eq!(opening_target(1, runtime), known(Luau), "{runtime:?}");
+        }
+    }
+
+    #[test]
+    fn a_runtime_name_reads_back_as_itself() {
+        use ScriptRuntime as R;
+        for runtime in [R::NotCompiled, R::Lsl2, R::Mono, R::Luau, R::Other] {
+            assert_eq!(R::from_name(runtime.name()), runtime);
+        }
+        assert_eq!(R::from_name("wasm"), R::Other);
+    }
+
+    #[test]
+    fn a_source_without_a_default_state_reads_as_lua() {
+        assert!(!is_lua_source(DEFAULT_SOURCE));
+        assert!(!is_lua_source("default{state_entry(){}}"));
+        assert!(!is_lua_source("integer x;\ndefault\n\t\r\n  {\n}\n"));
+        assert!(is_lua_source("print(\"Hello\")\n"));
+        assert!(is_lua_source("local default = 1\nprint(default)\n"));
+        assert!(is_lua_source(""));
+        // as is_lua_script: a comment between the state and its brace hides
+        // it, which is why only a script never compiled is read this way
+        assert!(is_lua_source("default // the state\n{\n}\n"));
     }
 }

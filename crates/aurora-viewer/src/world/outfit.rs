@@ -942,6 +942,7 @@ mod tests {
 
     fn item(id: u128, parent: Uuid, asset_type: i32, inv_type: i32, target: u128) -> InvItem {
         InvItem {
+            script_runtime: None,
             id: Uuid::from_u128(id),
             parent,
             name: format!("item {id}"),

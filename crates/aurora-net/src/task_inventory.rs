@@ -144,6 +144,23 @@ fn parse_permissions<'a>(lines: &mut impl Iterator<Item = &'a str>, i: &mut Task
     }
 }
 
+/// The script runtime of an item's `metadata` line: XML LLSD on the rest of
+/// the line, read only when it starts with `<llsd>` (another form is not
+/// read there either). Port of the metadata part of
+/// LLInventoryItem::importLegacyStream (indra/llinventory/llinventory.cpp,
+/// originally LGPL 2.1).
+fn metadata_runtime(line: &str) -> Option<crate::scripts::ScriptRuntime> {
+    let value = line.trim_start().strip_prefix("metadata")?.trim_start();
+    if !value.starts_with("<llsd>") {
+        return None;
+    }
+    let metadata = aurora_llsd::from_xml(value.as_bytes()).ok()?;
+    let script = &metadata["script"];
+    script
+        .is_map()
+        .then(|| crate::scripts::ScriptRuntime::from_name(script["runtime"].as_str()))
+}
+
 fn parse_item<'a>(lines: &mut impl Iterator<Item = &'a str>) -> Option<TaskItem> {
     let mut i = TaskItem {
         inv_type: IT_NONE,
@@ -156,6 +173,10 @@ fn parse_item<'a>(lines: &mut impl Iterator<Item = &'a str>) -> Option<TaskItem>
             "}" => {
                 if i.inv_type == IT_NONE {
                     i.inv_type = default_inv_type(i.asset_type);
+                }
+                // LLInventoryObject::setType: only a script keeps a runtime
+                if i.asset_type != 10 {
+                    i.script_runtime = None;
                 }
                 return Some(i);
             }
@@ -193,6 +214,7 @@ fn parse_item<'a>(lines: &mut impl Iterator<Item = &'a str>) -> Option<TaskItem>
             "name" => i.name = bar_value(line).replace('|', " "),
             "desc" => i.description = bar_value(line),
             "creation_date" => i.creation_date = v.trim().parse().unwrap_or(0),
+            "metadata" => i.script_runtime = metadata_runtime(line),
             _ => {}
         }
     }
@@ -360,7 +382,11 @@ fn item_from_llsd(v: &Llsd) -> Option<TaskItem> {
         description: v["desc"].to_string_value(),
         creation_date: v["created_at"].as_i32(),
         is_folder: false,
+        script_runtime: None,
     };
+    if item.asset_type == 10 {
+        item.script_runtime = crate::inventory::script_runtime_of(v, &v["metadata"]);
+    }
     if item.inv_type == IT_NONE {
         item.inv_type = default_inv_type(item.asset_type);
     }
@@ -381,6 +407,39 @@ pub fn parse_legacy(bytes: &[u8]) -> Result<Vec<TaskItem>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_object_script_keeps_the_runtime_of_its_metadata() {
+        use crate::scripts::ScriptRuntime as R;
+        let file = |kind: &str, metadata: &str| {
+            format!(
+                "inv_item\t0\n\t{{\n\t\titem_id\t00000000-0000-0000-0000-000000000002\n\t\ttype\t{kind}\n\t\tmetadata\t{metadata}\n\t}}\n"
+            )
+        };
+        let runtime = |kind: &str, metadata: &str| parse_task_inventory(&file(kind, metadata))[0].script_runtime;
+        let luau = "<llsd><map><key>script</key><map><key>runtime</key><string>luau</string></map></map></llsd>";
+        assert_eq!(runtime("lsltext", luau), Some(R::Luau));
+        let never = "<llsd><map><key>script</key><map /></map></llsd>";
+        assert_eq!(runtime("lsltext", never), Some(R::NotCompiled));
+        // another form of metadata is not read (importLegacyStream)
+        assert_eq!(runtime("lsltext", "{'script':{'runtime':'mono'}}"), None);
+        assert_eq!(runtime("lsltext", "<llsd><map /></llsd>"), None);
+        // the type, even read after the metadata, clears it for anything else
+        assert_eq!(runtime("notecard", luau), None);
+        assert_eq!(
+            parse_task_inventory(&file("lsltext", luau))[0]
+                .to_inv_item()
+                .expect("item")
+                .script_runtime,
+            Some(R::Luau)
+        );
+        // the capability's form (LLInventoryItem::fromLLSD)
+        let cap = aurora_llsd::llsd_map! {
+            "item_id" => Uuid::from_u128(3), "type" => "lsltext",
+            "metadata" => aurora_llsd::llsd_map! { "script" => aurora_llsd::llsd_map! { "runtime" => "mono" } },
+        };
+        assert_eq!(item_from_llsd(&cap).expect("script").script_runtime, Some(R::Mono));
+    }
 
     #[test]
     fn legacy_nested_item_and_cap_use_the_same_model() {
