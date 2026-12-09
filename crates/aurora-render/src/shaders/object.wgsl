@@ -2736,6 +2736,14 @@ fn shade(in: VsOut, front: bool) -> Shaded {
 // screen-space derivative (explicit levels and comparisons only): a fragment
 // may be discarded between `eval_material` and this (fs_blend).
 fn shade_material(in: VsOut, m: Material) -> Shaded {
+    return shade_material_known(in, m, water_fogs_source(in.world_pos));
+}
+
+// `shade_material` for a caller that has asked `water_fogs_source` of the
+// fragment's point (`in_water`), to share it with another path of its own
+// (a portal's surface, fs_blend): each call of the test is the sea's waves
+// again in the compiled shader.
+fn shade_material_known(in: VsOut, m: Material, in_water: bool) -> Shaded {
     let rec = records[in.record];
     legacy_glare = 0.0;
     legacy_nan = false;
@@ -2934,7 +2942,6 @@ fn shade_material(in: VsOut, m: Material) -> Shaded {
         col = water_scene_lit(col, own, in.world_pos);
     }
     col = rez_apply(rec, in, m.n, col);
-    let in_water = water_fogs_source(in.world_pos);
     if (!hazed || in_water) {
         col = apply_fog_known(col, in.world_pos, in_water);
     } else {
@@ -3161,13 +3168,34 @@ fn fs_blend(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<
     // texture samples, keeping glTF doubleSided backs and their flipped normals.
     if (!front && (records[in.record].flags.x & FLAG_DOUBLE_SIDED) == 0u) { discard; }
     let portal_aa = max(length(fwidth(in.uv)) * 2.0 * PORTAL_SURFACE_SCALE, 0.001);
-    if ((records[in.record].flags.x & FLAG_PORTAL_EFFECT) != 0u) {
-        let surface = portal_surface(records[in.record], in.uv, portal_aa);
+    // (a portal's surface and a material are fogged by one test of the
+    // water's fog, asked once either has passed its discards: shade_material_known)
+    let portal = (records[in.record].flags.x & FLAG_PORTAL_EFFECT) != 0u;
+    var surface: PortalSurface;
+    var m: Material;
+    if (portal) {
+        surface = portal_surface(records[in.record], in.uv, portal_aa);
         if (surface.alpha < 0.004) { discard; }
-        let color = apply_fog(surface.color * frame.sky_cloud_pd2.w, in.world_pos);
+    } else {
+        m = blend_material(in, front);
+    }
+    let in_water = water_fogs_source(in.world_pos);
+    if (portal) {
+        let color = apply_fog_known(surface.color * frame.sky_cloud_pd2.w, in.world_pos, in_water);
         return vec4<f32>(color * surface.alpha, surface.alpha);
     }
-    // (not the portal surfaces above: they are not split by the water, and
+    var c = shade_material_known(in, m, in_water).color;
+    c.a = c.a * rez_alpha(records[in.record], in);
+    if (c.a < 0.004) {
+        discard;
+    }
+    // premultiplied alpha
+    return vec4<f32>(c.rgb * c.a, c.a);
+}
+
+// fs_blend's material, past its discards (not a portal's surface).
+fn blend_material(in: VsOut, front: bool) -> Material {
+    // (not the portal surfaces: they are not split by the water, and
     // stay drawn whole after it, as before. The ban lines are clipped to the
     // camera's side: the Legacy Viewer draws them after the scene, behind
     // the water's depth)
@@ -3194,13 +3222,7 @@ fn fs_blend(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<
     if ((rec.flags.x & FLAG_ALPHA_MASK) != 0u && m.color.a < rec.params.w) {
         discard;
     }
-    var c = shade_material(in, m).color;
-    c.a = c.a * rez_alpha(rec, in);
-    if (c.a < 0.004) {
-        discard;
-    }
-    // premultiplied alpha
-    return vec4<f32>(c.rgb * c.a, c.a);
+    return m;
 }
 
 // ST_BEGIN
@@ -3843,12 +3865,14 @@ fn fs_blend_once(in: VsOut, @builtin(front_facing) front: bool) -> BlendOnce {
     // what it covers too (the glare of a legacy material adds to it)
     var light = vec3<f32>(0.0);
     if (shows) {
+        // (one test of the water's fog for both: shade_material_known)
+        let in_water = water_fogs_source(in.world_pos);
         if (portal) {
             let portal_aa = max(length(abs(dx) + abs(dy)) * 2.0 * PORTAL_SURFACE_SCALE, 0.001);
             let surface = portal_surface(rec, in.uv, portal_aa);
-            light = apply_fog(surface.color * frame.sky_cloud_pd2.w, in.world_pos) * surface.alpha;
+            light = apply_fog_known(surface.color * frame.sky_cloud_pd2.w, in.world_pos, in_water) * surface.alpha;
         } else {
-            let c = shade_material(in, m).color;
+            let c = shade_material_known(in, m, in_water).color;
             let lit = clamp(c.a * rez, 0.0, 1.0);
             light = c.rgb * lit;
             a8 = u32(lit * 255.0 + 0.5);

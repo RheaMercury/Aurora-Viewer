@@ -1529,7 +1529,8 @@ mod tests {
         }
         // and so the fragments they shade: an opaque face, an impostor's
         // card, the terrain, a particle, the sea's spray (above and under
-        // the surface) and the rain's wet ground with its snow
+        // the surface), the rain's wet ground with its snow, and a blended
+        // face (its material or a portal's surface)
         for name in [
             "fs_opaque",
             "fs_mask",
@@ -1541,6 +1542,8 @@ mod tests {
             "fs_water_particle_under",
             "fs_rain_wet",
             "fs_rain_wet_g",
+            "fs_blend",
+            "fs_blend_once",
         ] {
             let entry = module
                 .entry_points
