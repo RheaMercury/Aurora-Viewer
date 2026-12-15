@@ -1137,6 +1137,7 @@ when unfocused") is ignored during a screenshot.
 |---|---|
 | `AURORA_DEMO_CAM="yaw,pitch,dist"` | Places the camera around the avatar |
 | `AURORA_DEMO_CAMERA=<scenario>` | Camera scenario (see Details), including `head-follow`, `pelvis-follow` and `hand-follow` |
+| `AURORA_DEMO_VIEW="ex,ey,ez,ax,ay,az"` | The camera at that eye, looking at that target (region m), from frame 600: a close view that stays the same spot from one build to the next, where `AURORA_DEMO_CAMERA=close` follows whatever its pixel hits (deep snow's edge before and after a change) |
 | `AURORA_DEMO_DIRECTOR_SHUTTER=<degrees>` | With `AURORA_DEMO_DIRECTOR`, the Director's motion blur on at that shutter angle (1 to 720), its render with a true shutter (see Details) |
 | `AURORA_DEMO_DIRECTOR=1\|play\|lock\|green\|record\|record-alpha\|orbit\|capture\|anim\|montage\|titles\|render` | The Director open on a track of four keyframes around the avatar, that track playing, the view locked on the avatar's neck, the avatar alone on a green screen, a second of the track recorded, the track replaced by an orbit shot round the avatar, a path flown by hand made keyframes, keyframes with an animation, a lens and a time of day, a montage of two shots, fades and titles played, or a second rendered as PNG images (see Details) |
 | `AURORA_DEMO_DIRECTOR_FILM=<file>` | The Director's recording writes its raw frames to that file, with no encoder (see Details) |
@@ -5226,7 +5227,7 @@ both open states and the selection count. Capture at frame 620.
 | `AURORA_RT_SNOW=0\|alt` | The lying snow left off what the traced reflections and bounced light hit, as before (`alt`: ten seconds each way) |
 | `AURORA_AVATAR_SNOW_RATE=<x>` | Snow on avatars gathers, melts and slides off x times as fast |
 | `AURORA_DEMO_SNOW_ROOF=1` | Four canopies in the snow: plain, open at the top, glass, leaves |
-| `AURORA_DEMO_SNOW_DRIFTS=1\|above\|ridge\|ridge-high` | A pitched roof and a wall in a west wind, where the snow piles up |
+| `AURORA_DEMO_SNOW_DRIFTS=1\|above\|ridge\|ridge-high\|house\|parasol` | A pitched roof and a wall in a west wind, where the snow piles up; a small house and two parasols for deep snow's edges |
 | `AURORA_DEMO_SNOW_SPIN=1\|settles-off` | Boxes turning slowly, fast and by a script's steps in the lying snow |
 | `AURORA_DEMO_SNOW_SPIN=timer` | The same, the script's box stepped every 10 s (a move's hold between steps) |
 | `AURORA_DEMO_FOOTPRINTS_OFF=<frame>` | A trail of footprints in the snow, then Footprints turned off at this frame, for the run only |
@@ -5393,6 +5394,14 @@ both open states and the selection count. Capture at frame 620.
   `ridge` looks up the south plane at the ridge from a little under it,
   `ridge-high` along the ridge from its height; with `AURORA_DEMO_POS`, my
   avatar nearer or farther, deep snow's cells there are finer or coarser.
+  Every scenario also sets a small gabled house (5 × 4 m, 2.6 m walls,
+  a 30° roof 50 cm past the eaves and 30 cm past the gables, west of the
+  plaza at 121, 132.5) and two parasols on poles 2.3 m high (a dome and a
+  tilted disc, 123, 127.5 and 123, 123), for deep snow's end at a canopy's
+  rim and a roof's eaves and gables. `house` looks at the house from the
+  south-east (with `AURORA_DEMO_POS=123,129`), `parasol` at the parasols
+  from the east (with `AURORA_DEMO_POS=121,125`); `AURORA_DEMO_VIEW` holds
+  a close view of one edge.
   `AURORA_DEMO_STEEP_HILL=1` raises a 10 m mound in the terrain north-east
   of the plaza (centred on 160, 152), its sides past 45°, for the snow on a
   steep hill (with `AURORA_DEMO_POS=160,141` at its foot): with
